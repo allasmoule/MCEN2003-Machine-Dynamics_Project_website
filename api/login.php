@@ -33,6 +33,18 @@ if (!preg_match('/^[A-Z0-9-]{3,20}$/', $studentId)) {
 require_once __DIR__ . '/../includes/db.php';
 $pdo = db();
 
+// Students pick a subject at login; it is saved as an enrolment.
+$subjKey = trim((string)($body['subject'] ?? ''));
+$subject = null;
+if ($subjKey !== '') {
+    $s = $pdo->prepare('SELECT id, slug, name FROM subjects WHERE slug = ? OR CAST(id AS CHAR) = ?');
+    $s->execute([$subjKey, $subjKey]);
+    $subject = $s->fetch() ?: null;
+}
+if (!$subject) {
+    json_response(['error' => 'Please select your subject.'], 422);
+}
+
 $stmt = $pdo->prepare('SELECT id, name FROM users WHERE student_id = ?');
 $stmt->execute([$studentId]);
 $user = $stmt->fetch();
@@ -52,9 +64,16 @@ $_SESSION['user_id'] = (int)$user['id'];
 $_SESSION['user_name'] = $user['name'];
 $_SESSION['user_email'] = $studentId;
 
-log_activity($pdo, (int)$user['id'], $created ? 'signup' : 'login');
+$exists = $pdo->prepare('SELECT 1 FROM enrollments WHERE user_id = ? AND subject_id = ?');
+$exists->execute([(int)$user['id'], (int)$subject['id']]);
+if (!$exists->fetchColumn()) {
+    $pdo->prepare('INSERT INTO enrollments (user_id, subject_id) VALUES (?, ?)')->execute([(int)$user['id'], (int)$subject['id']]);
+}
+log_activity($pdo, (int)$user['id'], $created ? 'signup' : 'login', ['question_title' => $subject['name']]);
 
 // A student who has not given a name yet still has the placeholder "Student <ID>".
 $needsName = ($user['name'] === '' || $user['name'] === 'Student ' . $studentId);
 
-json_response(['ok' => true, 'created' => $created, 'needs_name' => $needsName, 'user' => ['id' => (int)$user['id'], 'name' => $user['name'], 'student_id' => $studentId]]);
+json_response(['ok' => true, 'created' => $created, 'needs_name' => $needsName,
+    'subject' => ['id' => (int)$subject['id'], 'slug' => $subject['slug'], 'name' => $subject['name']],
+    'user' => ['id' => (int)$user['id'], 'name' => $user['name'], 'student_id' => $studentId]]);

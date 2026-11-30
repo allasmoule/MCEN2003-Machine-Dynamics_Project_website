@@ -66,8 +66,17 @@ and in Node.
 
 ## Login and student activity (how it works now)
 
-- `login.html` has one **Student ID** box. A new ID creates an account and logs in; a known
-  ID logs back in. First-time students are then asked for their name (`api/profile.php`).
+- `login.html` has a **Subject** dropdown and one **Student ID** box. A new ID creates an
+  account and logs in; a known ID logs back in. The chosen subject is saved in
+  `enrollments` (a student can be enrolled in several). First-time students are then asked
+  for their name (`api/profile.php`).
+- After login students go to their **Student Portal** (`portal.html`, data from
+  `api/portal.php`): profile + name edit, per-tutorial progress, their own question-wise
+  answers (never the correct answers), and activity history. If a page sent them to login
+  (`?next=`), they go back there instead.
+- Every public page's menu has a **Student Login** button (`data-auth-link`); `site.js`
+  turns it into **My Portal** / **Admin Panel** when logged in. New public `.js` files must
+  be added to the static whitelist in `server.js` (`PUBLIC_FILE`) and to `vercel.json`.
 - The **admin code** typed in the same box opens the admin panel. It is `ADMIN_CODE`
   (env var for Node, `includes/config.php` / `config.php` for PHP). Never print it in
   client-side JavaScript.

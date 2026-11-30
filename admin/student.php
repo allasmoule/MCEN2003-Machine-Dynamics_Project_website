@@ -20,6 +20,10 @@ if (!$stu) {
     exit;
 }
 
+$es = $pdo->prepare('SELECT s.name FROM enrollments e JOIN subjects s ON s.id = e.subject_id WHERE e.user_id = ? ORDER BY e.created_at');
+$es->execute([$id]);
+$subjectNames = implode(', ', array_column($es->fetchAll(), 'name'));
+
 $tutTitles = [];
 foreach ($pdo->query('SELECT id, title FROM tutorials')->fetchAll() as $t) $tutTitles[(string)$t['id']] = $t['title'];
 $tutName = function ($tid) use ($tutTitles) {
@@ -66,6 +70,7 @@ admin_page_start((string)$stu['name'], 'students', 'index.php', 'All students');
   <div class="card stat"><div class="meta">Logins</div><div class="stat-v"><?= $logins ?></div></div>
   <div class="card stat"><div class="meta">Last active</div><div class="stat-v" style="font-size:14px"><?= h((string)($lastActive ?: '—')) ?></div></div>
   <div class="card stat"><div class="meta">Registered</div><div class="stat-v" style="font-size:14px"><?= h((string)$stu['created_at']) ?></div></div>
+  <div class="card stat"><div class="meta">Subjects</div><div class="stat-v" style="font-size:14px"><?= h($subjectNames ?: '—') ?></div></div>
 </div>
 
 <h2 class="sec-h">Question answers</h2>
@@ -111,7 +116,7 @@ admin_page_start((string)$stu['name'], 'students', 'index.php', 'All students');
         <td class="meta"><?= h((string)$e['created_at']) ?></td>
         <td><?php
           if ($e['kind'] === 'signup') echo 'Signed up with Student ID';
-          elseif ($e['kind'] === 'login') echo 'Logged in';
+          elseif ($e['kind'] === 'login') echo 'Logged in' . ($e['question_title'] ? ' &middot; ' . h((string)$e['question_title']) : '');
           elseif ($e['kind'] === 'answer') echo h((string)$e['question_code']) . ' ' . h((string)$e['part_label']) . ' &rarr; <code>' . h((string)$e['answer']) . '</code> ' . $pill($e['result']);
           else echo h((string)$e['kind']);
         ?></td>

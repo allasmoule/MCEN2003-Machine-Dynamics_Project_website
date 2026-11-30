@@ -190,6 +190,17 @@ function init_mysql_db(PDO $pdo): void {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ");
     } catch (Throwable $ex) {}
+    try {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS enrollments (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                subject_id INT UNSIGNED NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE KEY uniq_enrollment (user_id, subject_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ");
+    } catch (Throwable $ex) {}
 }
 
 function init_sqlite_db(PDO $pdo): void {
@@ -328,6 +339,13 @@ function init_sqlite_db(PDO $pdo): void {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_activity_user ON student_activity(user_id, id);
+        CREATE TABLE IF NOT EXISTS enrollments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            subject_id INTEGER NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, subject_id)
+        );
     ");
 
     $subjCount = (int)$pdo->query("SELECT COUNT(*) FROM subjects")->fetchColumn();

@@ -68,7 +68,7 @@ img { max-width: 100%; }
 .auth-form[hidden] { display: none; }
 .auth-field { display: flex; flex-direction: column; gap: 6px; }
 .auth-field label { font-size: 13px; font-weight: 600; color: #334155; }
-.auth-field input {
+.auth-field input, .auth-field select {
   font: inherit;
   padding: 10px 12px;
   border: 1.5px solid #E2E8F0;
@@ -76,7 +76,7 @@ img { max-width: 100%; }
   color: #0F172A;
   background: #FFFFFF;
 }
-.auth-field input:focus { outline: none; border-color: #102A56; }
+.auth-field input:focus, .auth-field select:focus { outline: none; border-color: #102A56; }
 .auth-submit {
   margin-top: 4px;
   border: none;
@@ -177,6 +177,8 @@ img { max-width: 100%; }
       <a href="index.html" class="p-nav-link">Home</a>
       <a href="contact.html?type=work" class="p-nav-link">Work With Me</a>
       <a href="contact.html" class="p-nav-link">Contact</a>
+
+      <a href="login.html" class="p-nav-link p-nav-login active" data-auth-link>Student Login</a>
     </nav>
   </div>
 </header>
@@ -184,12 +186,18 @@ img { max-width: 100%; }
 
 <div class="auth-wrap">
   <div class="auth-card">
-    <h1 class="auth-title">MCEN2003 Machine Dynamics</h1>
-    <p class="auth-sub">Enter your Student ID to open the Tutorial 1 workbook. First time? Your account is created automatically.</p>
+    <h1 class="auth-title">Student Login</h1>
+    <p class="auth-sub">Select your subject and enter your Student ID. First time? Your account is created automatically.</p>
 
     <div class="auth-msg" id="authMsg"></div>
 
     <form class="auth-form" id="loginForm">
+      <div class="auth-field">
+        <label for="subjectSel">Subject</label>
+        <select id="subjectSel">
+          <option value="">Loading subjects…</option>
+        </select>
+      </div>
       <div class="auth-field">
         <label for="studentId">Student ID</label>
         <input type="text" id="studentId" placeholder="Enter your Student ID" autocomplete="username" inputmode="text" maxlength="20" required autofocus>
@@ -213,9 +221,30 @@ img { max-width: 100%; }
 <script>
 (function () {
   var params = new URLSearchParams(location.search);
-  var next = params.get('next') || 'tutorial1.html';
+  // After login students go to their portal, unless a page on this site sent
+  // them here (e.g. a tutorial) — then they go back there. Only same-site
+  // page names are accepted, never full URLs.
+  var nextParam = params.get('next') || '';
+  var next = /^[A-Za-z0-9_-]+\.html(\?[^#]*)?$/.test(nextParam) ? nextParam : 'portal.html';
 
   var loginForm = document.getElementById('loginForm');
+  var subjectSel = document.getElementById('subjectSel');
+
+  // Fill the subject list; pre-select ?subject=<slug>, the last one used, or the only one.
+  var wanted = params.get('subject') || '';
+  try { if (!wanted) wanted = localStorage.getItem('mcen-subject') || ''; } catch (e) {}
+  fetch('api/subjects.php').then(function (r) { return r.json(); }).then(function (data) {
+    var list = (data && data.subjects) || [];
+    subjectSel.innerHTML = '<option value="">Select your subject</option>' + list.map(function (s) {
+      var o = document.createElement('option');
+      o.value = s.slug; o.textContent = s.name;
+      return o.outerHTML;
+    }).join('');
+    if (wanted && list.some(function (s) { return s.slug === wanted; })) subjectSel.value = wanted;
+    else if (list.length === 1) subjectSel.value = list[0].slug;
+  }).catch(function () {
+    subjectSel.innerHTML = '<option value="">Could not load subjects</option>';
+  });
   var msg = document.getElementById('authMsg');
 
   function hideMsg() {
@@ -248,9 +277,9 @@ img { max-width: 100%; }
     });
   }
 
-  // If already logged in, skip straight to the workbook.
+  // If already logged in, skip straight on (admin to the admin panel).
   fetch('api/me.php').then(function (r) { return r.json(); }).then(function (data) {
-    if (data.user) location.replace(next);
+    if (data.user) location.replace(data.user.is_admin ? 'admin/index.php' : next);
   }).catch(function () {});
 
   loginForm.addEventListener('submit', function (e) {
@@ -264,8 +293,10 @@ img { max-width: 100%; }
     }
     btn.disabled = true;
 
-    postJSON('api/login.php', { student_id: studentId }).then(function (body) {
+    // The subject is checked by the server (the admin code does not need one).
+    postJSON('api/login.php', { student_id: studentId, subject: subjectSel.value }).then(function (body) {
       try { localStorage.removeItem('demo_user'); } catch (ex) {}
+      try { if (body.subject) localStorage.setItem('mcen-subject', body.subject.slug); } catch (ex) {}
       if (body.admin) {
         showMsg('Logged in as admin — redirecting…', 'ok');
         location.replace('admin/index.php');
@@ -355,5 +386,6 @@ img { max-width: 100%; }
 })();
 </script>
 
+<script src="site.js"></script>
 </body>
 </html>

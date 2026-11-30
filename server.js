@@ -225,6 +225,17 @@ function logActivity(userId, kind, fields = {}) {
   }
 }
 
+// Subjects a student has chosen at login (one row per student per subject).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS enrollments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    subject_id INTEGER NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, subject_id)
+  );
+`);
+
 // A student who has not given a name yet still has the placeholder "Student <ID>".
 const needsName = (name, studentId) => !name || name === 'Student ' + studentId;
 
@@ -516,6 +527,15 @@ app.post(['/api/login.php', '/api/signup.php'], (req, res) => {
     return res.status(422).json({ error: 'Student ID should be 3–20 letters or numbers.' });
   }
 
+  // Students pick a subject at login; it is saved as an enrolment.
+  const subjKey = String((req.body && req.body.subject) || '').trim();
+  const subject = subjKey
+    ? db.prepare('SELECT id, slug, name FROM subjects WHERE slug = ? OR CAST(id AS TEXT) = ?').get(subjKey, subjKey)
+    : null;
+  if (!subject) {
+    return res.status(422).json({ error: 'Please select your subject.' });
+  }
+
   let user = db.prepare('SELECT id, name, student_id FROM users WHERE student_id = ?').get(studentId);
   let created = false;
   if (!user) {
@@ -528,10 +548,98 @@ app.post(['/api/login.php', '/api/signup.php'], (req, res) => {
 
   const token = newToken('token_');
   db.prepare('INSERT INTO sessions (token, user_id, user_name, user_email, is_admin) VALUES (?, ?, ?, ?, ?)').run(token, user.id, user.name, studentId, 0);
-  logActivity(user.id, created ? 'signup' : 'login');
+  db.prepare('INSERT OR IGNORE INTO enrollments (user_id, subject_id) VALUES (?, ?)').run(user.id, subject.id);
+  logActivity(user.id, created ? 'signup' : 'login', { tutorial_id: null, question_title: subject.name });
   res.cookie('session_token', token, { httpOnly: true, sameSite: 'lax' });
-  res.json({ ok: true, created, needs_name: needsName(user.name, studentId), user: { id: user.id, name: user.name, student_id: studentId } });
+  res.json({ ok: true, created, needs_name: needsName(user.name, studentId), subject: { id: subject.id, slug: subject.slug, name: subject.name }, user: { id: user.id, name: user.name, student_id: studentId } });
 });
+
+// The logged-in student's own portal data: profile, enrolled subjects with
+// per-tutorial progress and question-wise answers, and recent activity.
+// Students see only their own answers and right/wrong — never the solutions.
+app.get('/api/portal.php', (req, res) => {
+  const me = getSessionUser(req);
+  if (!me || me.is_admin || !me.id) return res.status(401).json({ error: 'Please log in with your Student ID.' });
+  const user = db.prepare('SELECT id, name, student_id, created_at FROM users WHERE id = ?').get(me.id);
+  if (!user) return res.status(401).json({ error: 'Account not found. Please log in again.' });
+  res.json(buildPortal(user));
+});
+
+function buildPortal(user) {
+  const subjects = db.prepare(`
+    SELECT s.id, s.slug, s.name, s.institution, e.created_at AS enrolled_at
+    FROM enrollments e JOIN subjects s ON s.id = e.subject_id
+    WHERE e.user_id = ? ORDER BY e.created_at ASC, s.id ASC`).all(user.id);
+
+  // Latest answer per tutorial/question/part, with attempt count and first-try result.
+  const latest = db.prepare(`
+    SELECT a.tutorial_id, a.question_key, a.question_code, a.question_title, a.part_index, a.part_label,
+      a.answer, a.result, a.created_at, g.cnt,
+      (SELECT f.result FROM student_activity f WHERE f.user_id = a.user_id AND f.kind = 'answer' AND f.first_try = 1
+         AND f.tutorial_id IS a.tutorial_id AND f.question_key IS a.question_key AND f.part_index IS a.part_index
+       ORDER BY f.id LIMIT 1) AS first_result
+    FROM student_activity a
+    JOIN (SELECT MAX(id) AS mid, COUNT(*) AS cnt FROM student_activity
+          WHERE user_id = ? AND kind = 'answer'
+          GROUP BY tutorial_id, question_key, part_index) g ON a.id = g.mid
+    ORDER BY a.question_code, a.part_index`).all(user.id);
+  const byTut = {};
+  for (const r of latest) (byTut[String(r.tutorial_id)] = byTut[String(r.tutorial_id)] || []).push(r);
+
+  let totalParts = 0, totalCorrect = 0, totalAnswers = 0;
+  const outSubjects = subjects.map((s) => {
+    const tutorials = db.prepare('SELECT id, slug, title, description FROM tutorials WHERE subject_id = ? ORDER BY sort_order ASC, id ASC').all(s.id)
+      .map((t) => {
+        const qs = db.prepare('SELECT q_key, code, title, parts_json FROM questions WHERE tutorial_id = ? ORDER BY sort_order ASC, id ASC').all(t.id);
+        const rows = byTut[String(t.id)] || [];
+        let parts = 0, correct = 0, attempts = 0;
+        const questions = qs.map((q) => {
+          let partList = [];
+          try { partList = JSON.parse(q.parts_json || '[]'); } catch (e) {}
+          const mine = rows.filter((r) => r.question_key === q.q_key);
+          const partsOut = partList.map((p, i) => {
+            const r = mine.find((m) => m.part_index === i);
+            parts++;
+            if (r) { attempts += r.cnt; if (r.result === 'correct') correct++; }
+            return r
+              ? { label: p.label || ('Part ' + (i + 1)), answer: r.answer, result: r.result, first: r.first_result, attempts: r.cnt, when: r.created_at }
+              : { label: p.label || ('Part ' + (i + 1)), answer: null, result: null, first: null, attempts: 0, when: null };
+          });
+          const done = partsOut.filter((p) => p.result === 'correct').length;
+          return { code: q.code, title: q.title, parts: partsOut, correct: done, total: partsOut.length, tried: mine.length > 0 };
+        });
+        totalParts += parts; totalCorrect += correct; totalAnswers += attempts;
+        return {
+          id: t.id, slug: t.slug, title: t.title, description: t.description,
+          questions_total: qs.length, questions_tried: questions.filter((q) => q.tried).length,
+          parts_total: parts, parts_correct: correct, answers: attempts,
+          percent: parts ? Math.round((correct / parts) * 100) : 0,
+          questions,
+        };
+      });
+    return { id: s.id, slug: s.slug, name: s.name, institution: s.institution, enrolled_at: s.enrolled_at, tutorials };
+  });
+
+  const tutTitles = {};
+  db.prepare('SELECT id, title FROM tutorials').all().forEach((t) => { tutTitles[String(t.id)] = t.title; });
+  const activity = db.prepare('SELECT kind, tutorial_id, question_code, question_title, part_label, answer, result, created_at FROM student_activity WHERE user_id = ? ORDER BY id DESC LIMIT 100')
+    .all(user.id)
+    .map((a) => ({
+      kind: a.kind, when: a.created_at, result: a.result, answer: a.answer,
+      question: a.kind === 'answer' ? a.question_code : null, part: a.part_label,
+      tutorial: a.kind === 'answer' ? (tutTitles[String(a.tutorial_id)] || null) : null,
+      subject: a.kind !== 'answer' ? a.question_title : null,
+    }));
+  const logins = db.prepare("SELECT COUNT(*) AS n FROM student_activity WHERE user_id = ? AND kind IN ('login','signup')").get(user.id).n;
+
+  return {
+    user: { id: user.id, name: user.name, student_id: user.student_id, created_at: user.created_at, needs_name: needsName(user.name, user.student_id) },
+    stats: { parts_total: totalParts, parts_correct: totalCorrect, answers: totalAnswers, logins,
+             percent: totalParts ? Math.round((totalCorrect / totalParts) * 100) : 0 },
+    subjects: outSubjects,
+    activity,
+  };
+}
 
 // The student's own name, asked for after their first Student ID login.
 app.post('/api/profile.php', (req, res) => {
@@ -999,18 +1107,24 @@ app.get(['/admin', '/admin/index.php'], (req, res) => {
   const user = getSessionUser(req);
   if (!user || !user.is_admin) return res.redirect('/login.html');
 
+  const allSubjects = db.prepare('SELECT id, name FROM subjects ORDER BY sort_order ASC, id ASC').all();
+  const subjFilter = parseInt(req.query.subject, 10) || 0;
   const users = db.prepare(`
     SELECT u.id, u.name, u.email, u.student_id, u.created_at,
+      (SELECT GROUP_CONCAT(s.name, ', ') FROM enrollments e JOIN subjects s ON s.id = e.subject_id WHERE e.user_id = u.id) AS subjects,
       (SELECT MAX(created_at) FROM student_activity a WHERE a.user_id = u.id) AS last_active,
       (SELECT COUNT(*) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer') AS answers,
       (SELECT COUNT(*) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer' AND a.result = 'correct') AS correct,
       (SELECT COUNT(DISTINCT a.tutorial_id || '/' || a.question_key) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer') AS questions
-    FROM users u ORDER BY COALESCE(last_active, u.created_at) DESC, u.id DESC`).all();
+    FROM users u
+    WHERE ? = 0 OR EXISTS (SELECT 1 FROM enrollments e WHERE e.user_id = u.id AND e.subject_id = ?)
+    ORDER BY COALESCE(last_active, u.created_at) DESC, u.id DESC`).all(subjFilter, subjFilter);
 
   let tableRows = users.map(u => `
     <tr>
       <td><a class="stu-link" href="/admin/student.php?id=${u.id}"><strong>${escapeHtml(u.student_id || u.email)}</strong></a></td>
       <td><a class="stu-link" href="/admin/student.php?id=${u.id}">${escapeHtml(u.name)}</a></td>
+      <td>${u.subjects ? escapeHtml(u.subjects) : '<span style="color:#94A3B8">—</span>'}</td>
       <td>${u.questions}</td>
       <td>${u.answers ? `${u.correct} / ${u.answers} correct` : '<span style="color:#94A3B8">none yet</span>'}</td>
       <td>${escapeHtml(u.last_active || '—')}</td>
@@ -1027,13 +1141,21 @@ app.get(['/admin', '/admin/index.php'], (req, res) => {
 
   const bodyHtml = `
     <div class="toolbar">
-      <span class="meta">${users.length} registered student${users.length === 1 ? '' : 's'}</span>
-      <input type="text" id="search" placeholder="Search Student ID or name&hellip;" style="max-width:260px; padding:6px 10px; border:1px solid #CBD5E1; border-radius:4px;">
+      <span class="meta">${users.length} ${subjFilter ? 'student' + (users.length === 1 ? '' : 's') + ' in this subject' : 'registered student' + (users.length === 1 ? '' : 's')}</span>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <form method="get" action="/admin/index.php" style="margin:0;">
+          <select name="subject" onchange="this.form.submit()" style="padding:6px 10px; border:1px solid #CBD5E1; border-radius:4px;">
+            <option value="">All subjects</option>
+            ${allSubjects.map(s => `<option value="${s.id}"${s.id === subjFilter ? ' selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
+          </select>
+        </form>
+        <input type="text" id="search" placeholder="Search Student ID or name&hellip;" style="max-width:260px; padding:6px 10px; border:1px solid #CBD5E1; border-radius:4px;">
+      </div>
     </div>
-    ${users.length === 0 ? '<div class="empty">No students have signed up yet.</div>' : `
+    ${users.length === 0 ? `<div class="empty">${subjFilter ? 'No students in this subject yet.' : 'No students have signed up yet.'}</div>` : `
       <table id="userTable" style="width:100%; border-collapse:collapse; margin-top:16px;">
         <thead>
-          <tr style="text-align:left; border-bottom:2px solid #E2E8F0; padding:10px;"><th>Student ID</th><th>Name</th><th>Questions tried</th><th>Answers checked</th><th>Last active</th><th>Registered</th><th></th></tr>
+          <tr style="text-align:left; border-bottom:2px solid #E2E8F0; padding:10px;"><th>Student ID</th><th>Name</th><th>Subject</th><th>Questions tried</th><th>Answers checked</th><th>Last active</th><th>Registered</th><th></th></tr>
         </thead>
         <tbody>
           ${tableRows}
@@ -1059,6 +1181,7 @@ app.post('/admin/delete-student', (req, res) => {
   const deleteId = parseInt(req.body.delete_id, 10);
   if (deleteId) {
     db.prepare('DELETE FROM student_activity WHERE user_id = ?').run(deleteId);
+    db.prepare('DELETE FROM enrollments WHERE user_id = ?').run(deleteId);
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND is_admin = 0').run(deleteId);
     db.prepare('DELETE FROM users WHERE id = ?').run(deleteId);
   }
@@ -1137,7 +1260,7 @@ app.get('/admin/student.php', (req, res) => {
   const events = db.prepare('SELECT * FROM student_activity WHERE user_id = ? ORDER BY id DESC LIMIT 300').all(id);
   const evText = (e) => {
     if (e.kind === 'signup') return 'Signed up with Student ID';
-    if (e.kind === 'login') return 'Logged in';
+    if (e.kind === 'login') return 'Logged in' + (e.question_title ? ' &middot; ' + escapeHtml(e.question_title) : '');
     if (e.kind === 'answer') return `${escapeHtml(e.question_code || '')} ${escapeHtml(e.part_label || '')} &rarr; <code>${escapeHtml(e.answer)}</code> ${pill(e.result)}`;
     return escapeHtml(e.kind);
   };
@@ -1158,6 +1281,7 @@ app.get('/admin/student.php', (req, res) => {
       <div class="card stat"><div class="meta">Logins</div><div class="stat-v">${stats.logins || 0}</div></div>
       <div class="card stat"><div class="meta">Last active</div><div class="stat-v" style="font-size:14px;">${escapeHtml(stats.last_active || '—')}</div></div>
       <div class="card stat"><div class="meta">Registered</div><div class="stat-v" style="font-size:14px;">${escapeHtml(stu.created_at)}</div></div>
+      <div class="card stat"><div class="meta">Subjects</div><div class="stat-v" style="font-size:14px;">${escapeHtml(db.prepare('SELECT GROUP_CONCAT(s.name, \', \') AS n FROM enrollments e JOIN subjects s ON s.id = e.subject_id WHERE e.user_id = ?').get(id).n || '—')}</div></div>
     </div>
     <h2 class="sec-h">Question answers</h2>
     ${answersHtml}
@@ -3036,7 +3160,7 @@ app.get('/admin/admin.css', (req, res) => {
 // Serve static frontend files — only the public page files in the top folder
 // (pages, styles, the workbook script, images, robots/sitemap). The database,
 // server code, PHP, seed data and config are never served.
-const PUBLIC_FILE = /^\/(?:[A-Za-z0-9_.-]+\.(?:html|css|jpg|jpeg|png|svg|webp|ico|txt|xml)|workbook\.js)$/;
+const PUBLIC_FILE = /^\/(?:[A-Za-z0-9_.-]+\.(?:html|css|jpg|jpeg|png|svg|webp|ico|txt|xml)|workbook\.js|site\.js)$/;
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   if (req.path === '/') return next();

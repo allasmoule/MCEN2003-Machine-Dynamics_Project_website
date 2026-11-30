@@ -84,6 +84,12 @@ img{max-width:100%}
       tag.textContent = '';
       var nameSpan = document.createElement('span');
       nameSpan.textContent = 'Logged in as ' + user.name + ' · ';
+      var portalLink = document.createElement('a');
+      portalLink.href = 'portal.html';
+      portalLink.textContent = 'My Portal';
+      portalLink.style.color = 'inherit';
+      nameSpan.appendChild(portalLink);
+      nameSpan.appendChild(document.createTextNode(' · '));
       var logoutBtn = document.createElement('a');
       logoutBtn.href = '#';
       logoutBtn.textContent = 'Logout';

@@ -88,6 +88,8 @@ img { max-width: 100%; }
       <a href="index.html" class="p-nav-link">Home</a>
       <a href="contact.html?type=work" class="p-nav-link">Work With Me</a>
       <a href="contact.html" class="p-nav-link">Contact</a>
+
+      <a href="login.html" class="p-nav-link p-nav-login" data-auth-link>Student Login</a>
     </nav>
   </div>
 </header>
@@ -140,7 +142,7 @@ img { max-width: 100%; }
     grid.innerHTML = tutorials.map(function (t) {
       var next = 'tutorial1.html' + (t.id ? '?tutorial=' + t.id : '');
       var desc = t.description ? esc(t.description) : ((t.question_count || 5) + ' questions' + (t.video_count ? ' &middot; ' + t.video_count + ' video' + (t.video_count === 1 ? '' : 's') : ''));
-      return '<a href="login.html?next=' + encodeURIComponent(next) + '" class="p-subj-card p-clickable">' +
+      return '<a href="login.html?subject=' + encodeURIComponent(slug) + '&next=' + encodeURIComponent(next) + '" class="p-subj-card p-clickable">' +
         '<div class="p-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg></div>' +
         '<div class="p-card-body"><h3>' + esc(t.title) + '</h3><p class="p-card-desc">' + desc + '</p></div>' +
         '<div class="p-card-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div>' +
@@ -194,5 +196,6 @@ img { max-width: 100%; }
 })();
 </script>
 
+<script src="site.js"></script>
 </body>
 </html>

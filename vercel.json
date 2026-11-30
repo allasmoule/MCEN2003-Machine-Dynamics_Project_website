@@ -19,6 +19,7 @@
     { "src": "*.html", "use": "@vercel/static" },
     { "src": "*.css", "use": "@vercel/static" },
     { "src": "workbook.js", "use": "@vercel/static" },
+    { "src": "site.js", "use": "@vercel/static" },
     { "src": "*.jpg", "use": "@vercel/static" },
     { "src": "*.png", "use": "@vercel/static" },
     { "src": "robots.txt", "use": "@vercel/static" },
