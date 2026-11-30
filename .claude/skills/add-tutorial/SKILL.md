@@ -1,14 +1,18 @@
 ---
 name: add-tutorial
-description: Add a new tutorial (Tutorial 2, 3, …) or add questions / videos / PDFs / slides / notes to an existing tutorial on the MCEN2003 Machine Dynamics website, in the same format as Tutorial 1, test it locally, then commit and push to GitHub main automatically. Use when the user says things like "Tutorial 2 banaw", "Tutorial 1 e aro question add koro", "add questions on projectile motion", or invokes /add-tutorial.
+description: Add a new tutorial (Tutorial 2, 3, …) or add questions / videos / PDFs / slides / notes to an existing tutorial on the MCEN2003 Machine Dynamics website, in the same format as Tutorial 1, test it locally, then commit and push to GitHub main once the owner says yes. Use when the user says things like "Tutorial 2 banaw", "Tutorial 1 e aro question add koro", "add questions on projectile motion", or invokes /add-tutorial.
 argument-hint: "<Tutorial N> <topic> [number of questions] — e.g. \"Tutorial 2: Relative motion, 6 questions\" or \"Tutorial 1: add 3 more on projectile motion\""
 ---
 
 # /add-tutorial — add tutorial content and push it live
 
 The user (Dr. Raju Ahamed's site owner) speaks Bangla/Banglish. Reply in the same
-mix they use, keep it short, and do the whole job without asking unless the request
-is genuinely unclear (e.g. no topic given for a brand-new tutorial).
+mix they use, and keep it short.
+
+**Follow the project rules in `CLAUDE.md` first.** In particular: before writing anything,
+ask the owner **one round of questions every time** (what, which subject / tutorial, how
+many questions, topic, any links), propose defaults, and wait for the answer. Then do the
+whole job without further questions.
 
 Request: `$ARGUMENTS`
 
@@ -147,9 +151,13 @@ restart it if running so the seeder runs. Check the server log for the
    its figure, the Idea panel, and that entering each correct answer marks it right.
 3. No console errors.
 
-### 6. Commit and push to main (automatic — the user asked for this)
+### 6. Commit and push to main (ask first)
 
-Stop the local servers first (the preview server holds `database/app.db` open), then rebuild
+Before committing or pushing, tell the owner what was added and that testing passed, and
+ask: "Commit kore GitHub main e push korbo?" Wait for a clear yes. If they say no or
+"not yet", leave the work uncommitted and say where it is.
+
+Once they say yes, stop the local servers first (the preview server holds `database/app.db` open), then rebuild
 the clean database so it includes the new content and none of your test logins:
 
 ```bash
@@ -171,5 +179,6 @@ If the push is rejected or needs sign-in, stop and tell the user exactly what fa
 ### 7. Report (short, in the user's language)
 
 - What was added: tutorial, question codes and titles.
-- That it is pushed to `main` (commit hash) and the site redeploys from there.
+- If the owner said yes to pushing: that it is pushed to `main` (commit hash) and the site
+  redeploys from there. Otherwise: that it is tested but not committed or pushed yet.
 - Anything missing: e.g. no video/PDF links given, so Tutorial 1's defaults show until they send links.
