@@ -3,6 +3,7 @@ const cookieParser = require('cookie-parser');
 const path = require('path');
 const fs = require('fs');
 const { DatabaseSync } = require('node:sqlite');
+const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -162,6 +163,16 @@ db.exec(`
 try {
   db.exec('ALTER TABLE sessions ADD COLUMN is_admin INTEGER DEFAULT 0;');
 } catch (e) {}
+// Students sign in with their Student ID only.
+try {
+  db.exec('ALTER TABLE users ADD COLUMN student_id TEXT;');
+} catch (e) {}
+try {
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id);');
+} catch (e) {}
+
+// Entering this code in the Student ID box opens the admin panel.
+const ADMIN_CODE = process.env.ADMIN_CODE || '110071';
 
 // Seed Data helper
 function seedData() {
@@ -410,59 +421,42 @@ app.post('/api/demo_login.php', (req, res) => {
   res.json({ ok: true, user });
 });
 
-app.post('/api/login.php', (req, res) => {
-  const { email, password } = req.body || {};
-  if (!email || !password) {
-    return res.status(422).json({ error: 'Email and password are required.' });
+// Student ID login: an unknown ID is signed up on the spot, a known ID is
+// logged back in to its account. The admin code opens the admin panel.
+// /api/signup.php is kept as an alias so old links keep working.
+app.post(['/api/login.php', '/api/signup.php'], (req, res) => {
+  const studentId = String((req.body && req.body.student_id) || '').trim().toUpperCase();
+  if (!studentId) {
+    return res.status(422).json({ error: 'Please enter your Student ID.' });
   }
 
-  const cleanEmail = email.toString().trim().toLowerCase();
+  const newToken = (prefix) => prefix + crypto.randomBytes(24).toString('hex');
 
-  // Check Admin Login
-  const adminEmails = ['raju.ahamedruet07@gmail.com', 'admin@mcen2003.local', 'admin@example.com', 'your-admin-email@example.com'];
-  if (adminEmails.includes(cleanEmail) && (password === 'Admin@@@@!!!!' || password === 'admin123' || password === 'your-new-password')) {
-    const token = 'admin_token_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
-    db.prepare('INSERT INTO sessions (token, user_id, user_name, user_email, is_admin) VALUES (?, ?, ?, ?, ?)').run(token, 0, 'Dr. Raju Ahamed', cleanEmail, 1);
-    res.cookie('session_token', token, { httpOnly: true });
+  if (studentId === ADMIN_CODE) {
+    const token = newToken('admin_token_');
+    db.prepare('INSERT INTO sessions (token, user_id, user_name, user_email, is_admin) VALUES (?, ?, ?, ?, ?)').run(token, 0, 'Dr. Raju Ahamed', 'admin', 1);
+    res.cookie('session_token', token, { httpOnly: true, sameSite: 'lax' });
     return res.json({ ok: true, admin: true });
   }
 
-  // Check Student User Login
-  const user = db.prepare('SELECT id, name, email, password_hash FROM users WHERE LOWER(email) = ?').get(cleanEmail);
+  if (!/^[A-Z0-9-]{3,20}$/.test(studentId)) {
+    return res.status(422).json({ error: 'Student ID should be 3–20 letters or numbers.' });
+  }
+
+  let user = db.prepare('SELECT id, name, student_id FROM users WHERE student_id = ?').get(studentId);
+  let created = false;
   if (!user) {
-    return res.status(401).json({ error: 'Incorrect email or password.' });
+    const name = 'Student ' + studentId;
+    const result = db.prepare('INSERT INTO users (name, email, phone, batch, password_hash, student_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(name, studentId.toLowerCase() + '@student.id', '', '', '', studentId);
+    user = { id: Number(result.lastInsertRowid), name, student_id: studentId };
+    created = true;
   }
 
-  const token = 'token_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
-  db.prepare('INSERT INTO sessions (token, user_id, user_name, user_email, is_admin) VALUES (?, ?, ?, ?, ?)').run(token, user.id, user.name, user.email, 0);
-
-  res.cookie('session_token', token, { httpOnly: true });
-  res.json({ ok: true, user: { id: user.id, name: user.name, email: user.email } });
-});
-
-app.post('/api/signup.php', (req, res) => {
-  const { name, email, phone, batch, password } = req.body || {};
-  if (!name || !email || !phone || !batch || !password) {
-    return res.status(422).json({ error: 'All fields are required.' });
-  }
-  if (password.length < 6) {
-    return res.status(422).json({ error: 'Password must be at least 6 characters.' });
-  }
-
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email.trim());
-  if (existing) {
-    return res.status(409).json({ error: 'An account with this email already exists.' });
-  }
-
-  const insert = db.prepare('INSERT INTO users (name, email, phone, batch, password_hash) VALUES (?, ?, ?, ?, ?)');
-  const result = insert.run(name.trim(), email.trim(), phone.trim(), batch.trim(), password);
-  const userId = result.lastInsertRowid;
-
-  const token = 'token_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
-  db.prepare('INSERT INTO sessions (token, user_id, user_name, user_email, is_admin) VALUES (?, ?, ?, ?, ?)').run(token, userId, name.trim(), email.trim(), 0);
-
-  res.cookie('session_token', token, { httpOnly: true });
-  res.json({ ok: true, user: { id: userId, name: name.trim(), email: email.trim() } });
+  const token = newToken('token_');
+  db.prepare('INSERT INTO sessions (token, user_id, user_name, user_email, is_admin) VALUES (?, ?, ?, ?, ?)').run(token, user.id, user.name, studentId, 0);
+  res.cookie('session_token', token, { httpOnly: true, sameSite: 'lax' });
+  res.json({ ok: true, created, user: { id: user.id, name: user.name, student_id: studentId } });
 });
 
 app.post('/api/logout.php', (req, res) => {
@@ -881,15 +875,13 @@ app.get(['/admin', '/admin/index.php'], (req, res) => {
   const user = getSessionUser(req);
   if (!user || !user.is_admin) return res.redirect('/login.html');
 
-  const users = db.prepare('SELECT id, name, email, phone, batch, created_at FROM users ORDER BY created_at DESC').all();
+  const users = db.prepare('SELECT id, name, email, student_id, created_at FROM users ORDER BY created_at DESC, id DESC').all();
 
   let tableRows = users.map(u => `
     <tr>
-      <td>${u.name}</td>
-      <td>${u.email}</td>
-      <td>${u.phone}</td>
-      <td>${u.batch}</td>
-      <td>${u.created_at}</td>
+      <td><strong>${escapeHtml(u.student_id || u.email)}</strong></td>
+      <td>${escapeHtml(u.name)}</td>
+      <td>${escapeHtml(u.created_at)}</td>
       <td class="row-actions">
         <form method="post" action="/admin/delete-student" onsubmit="return confirm('Delete this student?');">
           <input type="hidden" name="delete_id" value="${u.id}">
@@ -902,12 +894,12 @@ app.get(['/admin', '/admin/index.php'], (req, res) => {
   const bodyHtml = `
     <div class="toolbar">
       <span class="meta">${users.length} registered student${users.length === 1 ? '' : 's'}</span>
-      <input type="text" id="search" placeholder="Search name, email, batch&hellip;" style="max-width:260px; padding:6px 10px; border:1px solid #CBD5E1; border-radius:4px;">
+      <input type="text" id="search" placeholder="Search Student ID or name&hellip;" style="max-width:260px; padding:6px 10px; border:1px solid #CBD5E1; border-radius:4px;">
     </div>
     ${users.length === 0 ? '<div class="empty">No students have signed up yet.</div>' : `
       <table id="userTable" style="width:100%; border-collapse:collapse; margin-top:16px;">
         <thead>
-          <tr style="text-align:left; border-bottom:2px solid #E2E8F0; padding:10px;"><th>Name</th><th>Email</th><th>Phone</th><th>Batch</th><th>Registered</th><th></th></tr>
+          <tr style="text-align:left; border-bottom:2px solid #E2E8F0; padding:10px;"><th>Student ID</th><th>Name</th><th>Registered</th><th></th></tr>
         </thead>
         <tbody>
           ${tableRows}

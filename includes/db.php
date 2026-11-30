@@ -166,6 +166,10 @@ function init_mysql_db(PDO $pdo): void {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         ");
     } catch (Throwable $ex) {}
+
+    // Students sign in with their Student ID only.
+    try { $pdo->exec('ALTER TABLE users ADD COLUMN student_id VARCHAR(40) NULL'); } catch (Throwable $ex) {}
+    try { $pdo->exec('CREATE UNIQUE INDEX idx_users_student_id ON users(student_id)'); } catch (Throwable $ex) {}
 }
 
 function init_sqlite_db(PDO $pdo): void {
@@ -282,6 +286,10 @@ function init_sqlite_db(PDO $pdo): void {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
     ");
+
+    // Students sign in with their Student ID only.
+    try { $pdo->exec('ALTER TABLE users ADD COLUMN student_id TEXT'); } catch (Throwable $ex) {}
+    try { $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id)'); } catch (Throwable $ex) {}
 
     $subjCount = (int)$pdo->query("SELECT COUNT(*) FROM subjects")->fetchColumn();
     if ($subjCount === 0) {

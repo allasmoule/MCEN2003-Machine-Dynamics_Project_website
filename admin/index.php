@@ -18,19 +18,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
 $users = [];
 try {
     require_once __DIR__ . '/../includes/db.php';
-    $users = db()->query('SELECT id, name, email, phone, batch, created_at FROM users ORDER BY created_at DESC')->fetchAll();
+    $users = db()->query('SELECT id, name, email, student_id, created_at FROM users ORDER BY created_at DESC, id DESC')->fetchAll();
 } catch (Throwable $e) {
-    $users = [
-        ['id' => 1, 'name' => 'Dr. Raju Ahamed', 'email' => 'Raju.ahamedruet07@gmail.com', 'phone' => 'N/A', 'batch' => 'Faculty', 'created_at' => date('Y-m-d H:i:s')],
-        ['id' => 2, 'name' => 'Demo Student', 'email' => 'demo@mcen2003.local', 'phone' => '0000000000', 'batch' => '2023', 'created_at' => date('Y-m-d H:i:s')],
-    ];
+    $users = [];
 }
 
 admin_page_start('Students', 'students');
 ?>
 <div class="toolbar">
   <span class="meta"><?= count($users) ?> registered student<?= count($users) === 1 ? '' : 's' ?></span>
-  <input type="text" id="search" placeholder="Search name, email, batch&hellip;" style="max-width:260px">
+  <input type="text" id="search" placeholder="Search Student ID or name&hellip;" style="max-width:260px">
 </div>
 
 <?php if (!$users): ?>
@@ -38,16 +35,14 @@ admin_page_start('Students', 'students');
 <?php else: ?>
 <table id="userTable">
   <thead>
-    <tr><th>Name</th><th>Email</th><th>Phone</th><th>Batch</th><th>Registered</th><th></th></tr>
+    <tr><th>Student ID</th><th>Name</th><th>Registered</th><th></th></tr>
   </thead>
   <tbody>
     <?php foreach ($users as $u): ?>
     <tr>
-      <td><?= h($u['name']) ?></td>
-      <td><?= h($u['email']) ?></td>
-      <td><?= h($u['phone']) ?></td>
-      <td><?= h($u['batch']) ?></td>
-      <td><?= h($u['created_at']) ?></td>
+      <td><strong><?= h((string)($u['student_id'] ?: $u['email'])) ?></strong></td>
+      <td><?= h((string)$u['name']) ?></td>
+      <td><?= h((string)$u['created_at']) ?></td>
       <td class="row-actions">
         <form method="post" onsubmit="return confirm('Delete this student?');">
           <input type="hidden" name="delete_id" value="<?= (int)$u['id'] ?>">

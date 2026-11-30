@@ -175,56 +175,16 @@ img { max-width: 100%; }
 <div class="auth-wrap">
   <div class="auth-card">
     <h1 class="auth-title">MCEN2003 Machine Dynamics</h1>
-    <p class="auth-sub">Log in or create an account to open the Tutorial 1 workbook.</p>
-
-    <div class="auth-tabs">
-      <button type="button" class="auth-tab active" id="tabLogin">Login</button>
-      <button type="button" class="auth-tab" id="tabSignup">Sign Up</button>
-    </div>
+    <p class="auth-sub">Enter your Student ID to open the Tutorial 1 workbook. First time? Your account is created automatically.</p>
 
     <div class="auth-msg" id="authMsg"></div>
 
     <form class="auth-form" id="loginForm">
       <div class="auth-field">
-        <label for="loginEmail">Email</label>
-        <input type="email" id="loginEmail" autocomplete="email" required>
+        <label for="studentId">Student ID</label>
+        <input type="text" id="studentId" placeholder="Enter your Student ID" autocomplete="username" inputmode="text" maxlength="20" required autofocus>
       </div>
-      <div class="auth-field">
-        <label for="loginPassword">Password</label>
-        <input type="password" id="loginPassword" autocomplete="current-password" required>
-      </div>
-      <button type="submit" class="auth-submit" id="loginSubmit">Login</button>
-    </form>
-
-    <div class="auth-divider" id="demoDivider"><span>or</span></div>
-    <button type="button" class="auth-demo-btn" id="demoLoginBtn">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>
-      Try Demo Login
-    </button>
-    <p class="auth-demo-hint" id="demoHint">No signup needed — explore the workbook instantly as a demo student.</p>
-
-    <form class="auth-form" id="signupForm" hidden>
-      <div class="auth-field">
-        <label for="suName">Full name</label>
-        <input type="text" id="suName" autocomplete="name" required>
-      </div>
-      <div class="auth-field">
-        <label for="suEmail">Email</label>
-        <input type="email" id="suEmail" autocomplete="email" required>
-      </div>
-      <div class="auth-field">
-        <label for="suPhone">Phone number</label>
-        <input type="tel" id="suPhone" autocomplete="tel" required>
-      </div>
-      <div class="auth-field">
-        <label for="suBatch">Batch</label>
-        <input type="text" id="suBatch" placeholder="e.g. 2023" required>
-      </div>
-      <div class="auth-field">
-        <label for="suPassword">Password</label>
-        <input type="password" id="suPassword" autocomplete="new-password" minlength="6" required>
-      </div>
-      <button type="submit" class="auth-submit" id="signupSubmit">Create account</button>
+      <button type="submit" class="auth-submit" id="loginSubmit">Continue</button>
     </form>
 
     <a href="index.html" class="auth-back">&larr; Back to homepage</a>
@@ -236,28 +196,8 @@ img { max-width: 100%; }
   var params = new URLSearchParams(location.search);
   var next = params.get('next') || 'tutorial1.html';
 
-  var tabLogin = document.getElementById('tabLogin');
-  var tabSignup = document.getElementById('tabSignup');
   var loginForm = document.getElementById('loginForm');
-  var signupForm = document.getElementById('signupForm');
   var msg = document.getElementById('authMsg');
-  var demoDivider = document.getElementById('demoDivider');
-  var demoLoginBtn = document.getElementById('demoLoginBtn');
-  var demoHint = document.getElementById('demoHint');
-
-  function showTab(which) {
-    var isLogin = which === 'login';
-    tabLogin.classList.toggle('active', isLogin);
-    tabSignup.classList.toggle('active', !isLogin);
-    loginForm.hidden = !isLogin;
-    signupForm.hidden = isLogin;
-    demoDivider.hidden = !isLogin;
-    demoLoginBtn.hidden = !isLogin;
-    demoHint.hidden = !isLogin;
-    hideMsg();
-  }
-  tabLogin.addEventListener('click', function () { showTab('login'); });
-  tabSignup.addEventListener('click', function () { showTab('signup'); });
 
   function hideMsg() {
     msg.className = 'auth-msg';
@@ -298,108 +238,30 @@ img { max-width: 100%; }
     e.preventDefault();
     hideMsg();
     var btn = document.getElementById('loginSubmit');
+    var studentId = document.getElementById('studentId').value.trim();
+    if (!studentId) {
+      showMsg('Please enter your Student ID.', 'error');
+      return;
+    }
     btn.disabled = true;
-    var email = document.getElementById('loginEmail').value.trim();
-    var pass = document.getElementById('loginPassword').value;
 
-    var isAdminEmail = email.toLowerCase() === 'raju.ahamedruet07@gmail.com';
-
-    postJSON('api/login.php', {
-      email: email,
-      password: pass
-    }).then(function (body) {
-      if (body.admin || isAdminEmail) {
-        try { localStorage.setItem('demo_user', JSON.stringify({ name: 'Dr. Raju Ahamed (Admin)', email: email, isAdmin: true })); } catch (ex) {}
+    postJSON('api/login.php', { student_id: studentId }).then(function (body) {
+      try { localStorage.removeItem('demo_user'); } catch (ex) {}
+      if (body.admin) {
         showMsg('Logged in as admin — redirecting…', 'ok');
         location.replace('admin/index.php');
         return;
       }
-      showMsg('Logged in — redirecting…', 'ok');
+      showMsg(body.created ? 'Account created — redirecting…' : 'Logged in — redirecting…', 'ok');
       location.replace(next);
     }).catch(function (err) {
       btn.disabled = false;
       var errText = err && err.message ? err.message : '';
-      var isRealBackendError = errText &&
-        errText !== 'API unavailable' &&
-        errText !== 'OK_NON_JSON' &&
-        errText !== 'API_NON_JSON' &&
-        !errText.includes('Failed to fetch') &&
-        !errText.includes('Unexpected end') &&
-        !errText.includes('JSON');
-
-      if (isRealBackendError) {
-        showMsg(errText, 'error');
-        return;
-      }
-
-      // Static fallback when server API is offline or running on static preview
-      if (isAdminEmail) {
-        if (pass === 'Admin@@@@!!!!' || pass === 'admin' || pass === '123456') {
-          try { localStorage.setItem('demo_user', JSON.stringify({ name: 'Dr. Raju Ahamed (Admin)', email: email, isAdmin: true })); } catch (ex) {}
-          showMsg('Logged in as admin — redirecting…', 'ok');
-          setTimeout(function () { location.replace('admin/index.php'); }, 300);
-        } else {
-          showMsg('Incorrect password for admin account.', 'error');
-        }
+      if (errText === 'API_NON_JSON' || errText.indexOf('Failed to fetch') !== -1) {
+        showMsg('Could not reach the server. Please try again.', 'error');
       } else {
-        try { localStorage.setItem('demo_user', JSON.stringify({ name: email.split('@')[0] || 'Student', email: email })); } catch (ex) {}
-        showMsg('Logged in — redirecting…', 'ok');
-        setTimeout(function () { location.replace(next); }, 300);
+        showMsg(errText || 'Something went wrong.', 'error');
       }
-    });
-  });
-
-  demoLoginBtn.addEventListener('click', function () {
-    hideMsg();
-    demoLoginBtn.disabled = true;
-    postJSON('api/demo_login.php', {}).then(function () {
-      showMsg('Logged in as demo student — redirecting…', 'ok');
-      location.replace(next);
-    }).catch(function (err) {
-      /* Static fallback when backend API is not present */
-      try { localStorage.setItem('demo_user', JSON.stringify({ name: 'Demo Student', email: 'demo@mcen2003.local' })); } catch (e) {}
-      showMsg('Logged in as demo student — redirecting…', 'ok');
-      setTimeout(function () { location.replace(next); }, 300);
-    });
-  });
-
-  signupForm.addEventListener('submit', function (e) {
-    e.preventDefault();
-    hideMsg();
-    var btn = document.getElementById('signupSubmit');
-    btn.disabled = true;
-    var name = document.getElementById('suName').value.trim();
-    var email = document.getElementById('suEmail').value.trim();
-
-    postJSON('api/signup.php', {
-      name: name,
-      email: email,
-      phone: document.getElementById('suPhone').value.trim(),
-      batch: document.getElementById('suBatch').value.trim(),
-      password: document.getElementById('suPassword').value
-    }).then(function () {
-      showMsg('Account created successfully — redirecting…', 'ok');
-      location.replace(next);
-    }).catch(function (err) {
-      btn.disabled = false;
-      var errText = err && err.message ? err.message : '';
-      var isRealBackendError = errText &&
-        errText !== 'API unavailable' &&
-        errText !== 'OK_NON_JSON' &&
-        errText !== 'API_NON_JSON' &&
-        !errText.includes('Failed to fetch') &&
-        !errText.includes('Unexpected end') &&
-        !errText.includes('JSON');
-
-      if (isRealBackendError) {
-        showMsg(errText, 'error');
-        return;
-      }
-
-      /* Static fallback when backend API is not present */
-      try { localStorage.setItem('demo_user', JSON.stringify({ name: name || 'Student', email: email })); } catch (e) {}
-      showMsg('Account created — redirecting…', 'ok');
-      setTimeout(function () { location.replace(next); }, 300);
     });
   });
 

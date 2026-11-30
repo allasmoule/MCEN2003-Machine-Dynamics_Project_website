@@ -19,6 +19,8 @@ if (!defined('DB_NAME')) define('DB_NAME', '');
 if (!defined('DB_USER')) define('DB_USER', '');
 if (!defined('DB_PASS')) define('DB_PASS', '');
 
+// Entering this code in the Student ID box on login.html opens the admin panel.
+if (!defined('ADMIN_CODE'))          define('ADMIN_CODE', '110071');
 if (!defined('ADMIN_EMAIL'))         define('ADMIN_EMAIL', 'Raju.ahamedruet07@gmail.com');
 if (!defined('ADMIN_PASSWORD_HASH')) define('ADMIN_PASSWORD_HASH', '$2y$10$TKh8H1.PfQx37YgCzwiKb.KjNyWgaHb9cbcoQgdIVFlYg7B77UdFm');
 
