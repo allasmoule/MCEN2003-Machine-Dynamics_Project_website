@@ -52,4 +52,9 @@ $_SESSION['user_id'] = (int)$user['id'];
 $_SESSION['user_name'] = $user['name'];
 $_SESSION['user_email'] = $studentId;
 
-json_response(['ok' => true, 'created' => $created, 'user' => ['id' => (int)$user['id'], 'name' => $user['name'], 'student_id' => $studentId]]);
+log_activity($pdo, (int)$user['id'], $created ? 'signup' : 'login');
+
+// A student who has not given a name yet still has the placeholder "Student <ID>".
+$needsName = ($user['name'] === '' || $user['name'] === 'Student ' . $studentId);
+
+json_response(['ok' => true, 'created' => $created, 'needs_name' => $needsName, 'user' => ['id' => (int)$user['id'], 'name' => $user['name'], 'student_id' => $studentId]]);

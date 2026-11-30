@@ -170,6 +170,26 @@ function init_mysql_db(PDO $pdo): void {
     // Students sign in with their Student ID only.
     try { $pdo->exec('ALTER TABLE users ADD COLUMN student_id VARCHAR(40) NULL'); } catch (Throwable $ex) {}
     try { $pdo->exec('CREATE UNIQUE INDEX idx_users_student_id ON users(student_id)'); } catch (Throwable $ex) {}
+    try {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS student_activity (
+                id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                user_id INT UNSIGNED NOT NULL,
+                kind VARCHAR(20) NOT NULL,
+                tutorial_id VARCHAR(40) NULL,
+                question_key VARCHAR(60) NULL,
+                question_code VARCHAR(40) NULL,
+                question_title VARCHAR(300) NULL,
+                part_index INT NULL,
+                part_label VARCHAR(300) NULL,
+                answer VARCHAR(500) NULL,
+                result VARCHAR(10) NULL,
+                first_try TINYINT(1) NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_activity_user (user_id, id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ");
+    } catch (Throwable $ex) {}
 }
 
 function init_sqlite_db(PDO $pdo): void {
@@ -290,6 +310,25 @@ function init_sqlite_db(PDO $pdo): void {
     // Students sign in with their Student ID only.
     try { $pdo->exec('ALTER TABLE users ADD COLUMN student_id TEXT'); } catch (Throwable $ex) {}
     try { $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id)'); } catch (Throwable $ex) {}
+    // Student activity: logins and every answer checked in the workbook.
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS student_activity (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            tutorial_id TEXT,
+            question_key TEXT,
+            question_code TEXT,
+            question_title TEXT,
+            part_index INTEGER,
+            part_label TEXT,
+            answer TEXT,
+            result TEXT,
+            first_try INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_activity_user ON student_activity(user_id, id);
+    ");
 
     $subjCount = (int)$pdo->query("SELECT COUNT(*) FROM subjects")->fetchColumn();
     if ($subjCount === 0) {

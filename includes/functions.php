@@ -60,6 +60,17 @@ function delete_tutorial_cascade(PDO $pdo, int $tutorialId): void {
     $pdo->prepare('DELETE FROM tutorials WHERE id = ?')->execute([$tutorialId]);
 }
 
+/** Record one student activity row (login, signup or a checked answer). Never throws. */
+function log_activity(PDO $pdo, int $userId, string $kind, array $f = []): void {
+    try {
+        $pdo->prepare('INSERT INTO student_activity (user_id, kind, tutorial_id, question_key, question_code, question_title,
+            part_index, part_label, answer, result, first_try) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$userId, $kind, $f['tutorial_id'] ?? null, $f['question_key'] ?? null, $f['question_code'] ?? null,
+                $f['question_title'] ?? null, $f['part_index'] ?? null, $f['part_label'] ?? null,
+                $f['answer'] ?? null, $f['result'] ?? null, !empty($f['first_try']) ? 1 : 0]);
+    } catch (Throwable $e) {}
+}
+
 function h(string $s): string {
     return htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 }

@@ -171,6 +171,41 @@ try {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id);');
 } catch (e) {}
 
+// Student activity: logins and every answer checked in the workbook.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS student_activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    tutorial_id TEXT,
+    question_key TEXT,
+    question_code TEXT,
+    question_title TEXT,
+    part_index INTEGER,
+    part_label TEXT,
+    answer TEXT,
+    result TEXT,
+    first_try INTEGER DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_activity_user ON student_activity(user_id, id);
+`);
+
+function logActivity(userId, kind, fields = {}) {
+  try {
+    db.prepare(`INSERT INTO student_activity (user_id, kind, tutorial_id, question_key, question_code, question_title,
+      part_index, part_label, answer, result, first_try) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(userId, kind, fields.tutorial_id ?? null, fields.question_key ?? null, fields.question_code ?? null,
+        fields.question_title ?? null, fields.part_index ?? null, fields.part_label ?? null,
+        fields.answer ?? null, fields.result ?? null, fields.first_try ? 1 : 0);
+  } catch (e) {
+    console.error('logActivity failed:', e.message);
+  }
+}
+
+// A student who has not given a name yet still has the placeholder "Student <ID>".
+const needsName = (name, studentId) => !name || name === 'Student ' + studentId;
+
 // Entering this code in the Student ID box opens the admin panel.
 const ADMIN_CODE = process.env.ADMIN_CODE || '110071';
 
@@ -455,8 +490,48 @@ app.post(['/api/login.php', '/api/signup.php'], (req, res) => {
 
   const token = newToken('token_');
   db.prepare('INSERT INTO sessions (token, user_id, user_name, user_email, is_admin) VALUES (?, ?, ?, ?, ?)').run(token, user.id, user.name, studentId, 0);
+  logActivity(user.id, created ? 'signup' : 'login');
   res.cookie('session_token', token, { httpOnly: true, sameSite: 'lax' });
-  res.json({ ok: true, created, user: { id: user.id, name: user.name, student_id: studentId } });
+  res.json({ ok: true, created, needs_name: needsName(user.name, studentId), user: { id: user.id, name: user.name, student_id: studentId } });
+});
+
+// The student's own name, asked for after their first Student ID login.
+app.post('/api/profile.php', (req, res) => {
+  const user = getSessionUser(req);
+  if (!user || user.is_admin || !user.id) return res.status(401).json({ error: 'Please log in with your Student ID first.' });
+  const name = String((req.body && req.body.name) || '').replace(/\s+/g, ' ').trim();
+  if (name.length < 2 || name.length > 80) {
+    return res.status(422).json({ error: 'Please enter your name (2–80 characters).' });
+  }
+  db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, user.id);
+  db.prepare('UPDATE sessions SET user_name = ? WHERE user_id = ? AND is_admin = 0').run(name, user.id);
+  res.json({ ok: true, user: { id: user.id, name } });
+});
+
+// Answers a student checks in the workbook. The workbook marks each part
+// correct/wrong itself; this records what was entered and the result.
+app.post('/api/activity.php', (req, res) => {
+  const user = getSessionUser(req);
+  if (!user || user.is_admin || !user.id) return res.json({ ok: false, skipped: true });
+  const b = req.body || {};
+  const clip = (v, n) => (v == null ? null : String(v).slice(0, n));
+  const q = b.question || {};
+  const attempts = Array.isArray(b.attempts) ? b.attempts.slice(0, 30) : [];
+  for (const a of attempts) {
+    if (!a || a.answer == null || String(a.answer).trim() === '') continue;
+    logActivity(user.id, 'answer', {
+      tutorial_id: clip(b.tutorial_id, 40),
+      question_key: clip(q.id, 60),
+      question_code: clip(q.code, 40),
+      question_title: clip(q.title, 300),
+      part_index: Number.isInteger(a.part) ? a.part : null,
+      part_label: clip(a.label, 300),
+      answer: clip(a.answer, 500),
+      result: a.result === 'correct' ? 'correct' : 'wrong',
+      first_try: !!a.first,
+    });
+  }
+  res.json({ ok: true });
 });
 
 app.post('/api/logout.php', (req, res) => {
@@ -773,6 +848,16 @@ th{color:#94A3B8;font-weight:700;text-transform:uppercase;font-size:10.5px;lette
 tr:last-child td{border-bottom:none}
 tbody tr:hover{background:#FAFBFD}
 .code-chip{font-family:"IBM Plex Mono",monospace;color:#102A56;background:#EEF2FF;padding:2px 8px;border-radius:5px;font-size:12px}
+.stu-link{color:#102A56;text-decoration:none}
+.stu-link:hover{text-decoration:underline}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.pill-ok{background:#E0F0E6;color:#2B7A51}
+.pill-bad{background:#F9E5E1;color:#AF3728}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:24px}
+.stat{padding:14px 16px}
+.stat-v{font-size:18px;font-weight:700;color:#0F172A;margin-top:4px;word-break:break-word}
+.sec-h{font-size:16px;margin:24px 0 12px;color:#0F172A}
+td code{font-family:"IBM Plex Mono",monospace;font-size:13px;background:#F1F5F9;padding:1px 6px;border-radius:4px}
 .row-actions{display:flex;gap:14px;align-items:center;justify-content:flex-end}
 .row-actions a{color:#5B7FA6;text-decoration:none;font-size:12.5px}
 .row-actions a:hover{color:#102A56}
@@ -875,15 +960,25 @@ app.get(['/admin', '/admin/index.php'], (req, res) => {
   const user = getSessionUser(req);
   if (!user || !user.is_admin) return res.redirect('/login.html');
 
-  const users = db.prepare('SELECT id, name, email, student_id, created_at FROM users ORDER BY created_at DESC, id DESC').all();
+  const users = db.prepare(`
+    SELECT u.id, u.name, u.email, u.student_id, u.created_at,
+      (SELECT MAX(created_at) FROM student_activity a WHERE a.user_id = u.id) AS last_active,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer') AS answers,
+      (SELECT COUNT(*) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer' AND a.result = 'correct') AS correct,
+      (SELECT COUNT(DISTINCT a.tutorial_id || '/' || a.question_key) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer') AS questions
+    FROM users u ORDER BY COALESCE(last_active, u.created_at) DESC, u.id DESC`).all();
 
   let tableRows = users.map(u => `
     <tr>
-      <td><strong>${escapeHtml(u.student_id || u.email)}</strong></td>
-      <td>${escapeHtml(u.name)}</td>
+      <td><a class="stu-link" href="/admin/student.php?id=${u.id}"><strong>${escapeHtml(u.student_id || u.email)}</strong></a></td>
+      <td><a class="stu-link" href="/admin/student.php?id=${u.id}">${escapeHtml(u.name)}</a></td>
+      <td>${u.questions}</td>
+      <td>${u.answers ? `${u.correct} / ${u.answers} correct` : '<span style="color:#94A3B8">none yet</span>'}</td>
+      <td>${escapeHtml(u.last_active || '—')}</td>
       <td>${escapeHtml(u.created_at)}</td>
       <td class="row-actions">
-        <form method="post" action="/admin/delete-student" onsubmit="return confirm('Delete this student?');">
+        <a class="btn btn-outline btn-sm" href="/admin/student.php?id=${u.id}">View activity</a>
+        <form method="post" action="/admin/delete-student" onsubmit="return confirm('Delete this student and all of their activity?');">
           <input type="hidden" name="delete_id" value="${u.id}">
           <button type="submit" style="color:#DC2626; background:transparent; border:1px solid #FCA5A5; padding:4px 8px; border-radius:4px; cursor:pointer;">Delete</button>
         </form>
@@ -899,7 +994,7 @@ app.get(['/admin', '/admin/index.php'], (req, res) => {
     ${users.length === 0 ? '<div class="empty">No students have signed up yet.</div>' : `
       <table id="userTable" style="width:100%; border-collapse:collapse; margin-top:16px;">
         <thead>
-          <tr style="text-align:left; border-bottom:2px solid #E2E8F0; padding:10px;"><th>Student ID</th><th>Name</th><th>Registered</th><th></th></tr>
+          <tr style="text-align:left; border-bottom:2px solid #E2E8F0; padding:10px;"><th>Student ID</th><th>Name</th><th>Questions tried</th><th>Answers checked</th><th>Last active</th><th>Registered</th><th></th></tr>
         </thead>
         <tbody>
           ${tableRows}
@@ -924,9 +1019,113 @@ app.post('/admin/delete-student', (req, res) => {
   if (!user || !user.is_admin) return res.redirect('/login.html');
   const deleteId = parseInt(req.body.delete_id, 10);
   if (deleteId) {
+    db.prepare('DELETE FROM student_activity WHERE user_id = ?').run(deleteId);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND is_admin = 0').run(deleteId);
     db.prepare('DELETE FROM users WHERE id = ?').run(deleteId);
   }
   res.redirect('/admin/index.php');
+});
+
+// 1b. One student's activity: latest answer for every question part, then the full timeline.
+app.get('/admin/student.php', (req, res) => {
+  const admin = getSessionUser(req);
+  if (!admin || !admin.is_admin) return res.redirect('/login.html');
+  const id = parseInt(req.query.id, 10);
+  const stu = id ? db.prepare('SELECT id, name, email, student_id, created_at FROM users WHERE id = ?').get(id) : null;
+  if (!stu) return res.status(404).send(renderAdminLayout('Student not found', 'students', '<p><a href="/admin/index.php">&larr; Back to students</a></p><div class="empty">This student does not exist.</div>'));
+
+  const tutTitles = {};
+  db.prepare('SELECT id, title FROM tutorials').all().forEach(t => { tutTitles[String(t.id)] = t.title; });
+  const tutName = (tid) => tutTitles[String(tid)] || (tid ? 'Tutorial ' + tid : 'Tutorial');
+
+  const stats = db.prepare(`SELECT
+      SUM(kind IN ('login','signup')) AS logins,
+      SUM(kind = 'answer') AS answers,
+      SUM(kind = 'answer' AND result = 'correct') AS correct,
+      MAX(created_at) AS last_active
+    FROM student_activity WHERE user_id = ?`).get(id);
+
+  const latest = db.prepare(`
+    SELECT a.*, g.cnt,
+      (SELECT f.result FROM student_activity f WHERE f.user_id = a.user_id AND f.kind = 'answer' AND f.first_try = 1
+         AND f.tutorial_id IS a.tutorial_id AND f.question_key IS a.question_key AND f.part_index IS a.part_index
+       ORDER BY f.id LIMIT 1) AS first_result
+    FROM student_activity a
+    JOIN (SELECT MAX(id) AS mid, COUNT(*) AS cnt
+          FROM student_activity WHERE user_id = ? AND kind = 'answer'
+          GROUP BY tutorial_id, question_key, part_index) g ON a.id = g.mid
+    ORDER BY a.tutorial_id, a.question_code, a.part_index`).all(id);
+
+  const pill = (r) => r === 'correct'
+    ? '<span class="pill pill-ok">Correct</span>'
+    : r === 'wrong' ? '<span class="pill pill-bad">Wrong</span>' : '<span style="color:#94A3B8">—</span>';
+
+  // Group latest answers by tutorial → question.
+  const groups = [];
+  const byKey = {};
+  for (const r of latest) {
+    const k = r.tutorial_id + '|' + r.question_key;
+    if (!byKey[k]) { byKey[k] = { tutorial_id: r.tutorial_id, code: r.question_code, title: r.question_title, rows: [] }; groups.push(byKey[k]); }
+    byKey[k].rows.push(r);
+  }
+  const answersHtml = groups.length === 0
+    ? '<div class="empty">This student has not checked any answers yet.</div>'
+    : groups.map(g => {
+        const done = g.rows.filter(r => r.result === 'correct').length;
+        return `
+        <div class="card" style="margin-bottom:16px;">
+          <div style="display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+            <div><span class="code-chip">${escapeHtml(g.code || g.title || '')}</span> <strong>${escapeHtml(g.title || '')}</strong>
+              <div class="meta" style="margin-top:4px;">${escapeHtml(tutName(g.tutorial_id))}</div></div>
+            <div class="meta">${done} of ${g.rows.length} part${g.rows.length === 1 ? '' : 's'} correct now</div>
+          </div>
+          <table style="width:100%; border-collapse:collapse;">
+            <thead><tr style="text-align:left;"><th>Part</th><th>Latest answer</th><th>Result</th><th>First try</th><th>Attempts</th><th>When</th></tr></thead>
+            <tbody>${g.rows.map(r => `
+              <tr>
+                <td>${escapeHtml(r.part_label || ('Part ' + ((r.part_index ?? 0) + 1)))}</td>
+                <td><code>${escapeHtml(r.answer)}</code></td>
+                <td>${pill(r.result)}</td>
+                <td>${pill(r.first_result)}</td>
+                <td>${r.cnt}</td>
+                <td>${escapeHtml(r.created_at)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>`;
+      }).join('');
+
+  const events = db.prepare('SELECT * FROM student_activity WHERE user_id = ? ORDER BY id DESC LIMIT 300').all(id);
+  const evText = (e) => {
+    if (e.kind === 'signup') return 'Signed up with Student ID';
+    if (e.kind === 'login') return 'Logged in';
+    if (e.kind === 'answer') return `${escapeHtml(e.question_code || '')} ${escapeHtml(e.part_label || '')} &rarr; <code>${escapeHtml(e.answer)}</code> ${pill(e.result)}`;
+    return escapeHtml(e.kind);
+  };
+  const timelineHtml = events.length === 0
+    ? '<div class="empty">No activity yet.</div>'
+    : `<table style="width:100%; border-collapse:collapse;">
+        <thead><tr style="text-align:left;"><th style="width:170px;">Time</th><th>Activity</th></tr></thead>
+        <tbody>${events.map(e => `<tr><td class="meta">${escapeHtml(e.created_at)}</td><td>${evText(e)}</td></tr>`).join('')}</tbody>
+      </table>`;
+
+  const pct = stats.answers ? Math.round((stats.correct / stats.answers) * 100) : 0;
+  const bodyHtml = `
+    <p style="margin:0 0 16px;"><a href="/admin/index.php" class="stu-link">&larr; All students</a></p>
+    <div class="stat-grid">
+      <div class="card stat"><div class="meta">Student ID</div><div class="stat-v">${escapeHtml(stu.student_id || stu.email)}</div></div>
+      <div class="card stat"><div class="meta">Name</div><div class="stat-v">${escapeHtml(stu.name)}</div></div>
+      <div class="card stat"><div class="meta">Answers checked</div><div class="stat-v">${stats.answers || 0} <small class="meta">(${pct}% correct)</small></div></div>
+      <div class="card stat"><div class="meta">Logins</div><div class="stat-v">${stats.logins || 0}</div></div>
+      <div class="card stat"><div class="meta">Last active</div><div class="stat-v" style="font-size:14px;">${escapeHtml(stats.last_active || '—')}</div></div>
+      <div class="card stat"><div class="meta">Registered</div><div class="stat-v" style="font-size:14px;">${escapeHtml(stu.created_at)}</div></div>
+    </div>
+    <h2 class="sec-h">Question answers</h2>
+    ${answersHtml}
+    <h2 class="sec-h">Activity timeline</h2>
+    <div class="card">${timelineHtml}</div>
+  `;
+  res.send(renderAdminLayout(stu.name + ' — Student activity', 'students', bodyHtml));
 });
 
 // 2. Contact Messages List

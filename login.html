@@ -100,6 +100,16 @@ img { max-width: 100%; }
 .auth-msg.show { display: block; }
 .auth-msg.error { background: #F9E5E1; color: #AF3728; }
 .auth-msg.ok { background: #E0F0E6; color: #2B7A51; }
+.auth-skip {
+  border: none;
+  background: transparent;
+  color: #64748B;
+  font: inherit;
+  font-size: 13px;
+  padding: 4px;
+  cursor: pointer;
+}
+.auth-skip:hover { color: #102A56; text-decoration: underline; }
 .auth-back {
   display: inline-block;
   margin-top: 18px;
@@ -187,6 +197,15 @@ img { max-width: 100%; }
       <button type="submit" class="auth-submit" id="loginSubmit">Continue</button>
     </form>
 
+    <form class="auth-form" id="nameForm" hidden>
+      <div class="auth-field">
+        <label for="studentName">Your name</label>
+        <input type="text" id="studentName" placeholder="e.g. Jane Smith" autocomplete="name" maxlength="80" required>
+      </div>
+      <button type="submit" class="auth-submit" id="nameSubmit">Save and continue</button>
+      <button type="button" class="auth-skip" id="nameSkip">Skip for now</button>
+    </form>
+
     <a href="index.html" class="auth-back">&larr; Back to homepage</a>
   </div>
 </div>
@@ -252,7 +271,11 @@ img { max-width: 100%; }
         location.replace('admin/index.php');
         return;
       }
-      showMsg(body.created ? 'Account created — redirecting…' : 'Logged in — redirecting…', 'ok');
+      if (body.needs_name) {
+        askName(body.created);
+        return;
+      }
+      showMsg('Logged in — redirecting…', 'ok');
       location.replace(next);
     }).catch(function (err) {
       btn.disabled = false;
@@ -263,6 +286,39 @@ img { max-width: 100%; }
         showMsg(errText || 'Something went wrong.', 'error');
       }
     });
+  });
+
+  // Step 2 (first time): ask for the student's name.
+  var nameForm = document.getElementById('nameForm');
+  var sub = document.querySelector('.auth-sub');
+  function askName(created) {
+    loginForm.hidden = true;
+    nameForm.hidden = false;
+    sub.textContent = 'Student ID ' + document.getElementById('studentId').value.trim().toUpperCase() +
+      (created ? ' — your account is ready.' : '') + ' What is your name?';
+    showMsg(created ? 'Account created.' : 'Welcome back.', 'ok');
+    document.getElementById('studentName').focus();
+  }
+  nameForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    hideMsg();
+    var btn = document.getElementById('nameSubmit');
+    var name = document.getElementById('studentName').value.trim();
+    if (name.length < 2) {
+      showMsg('Please enter your name.', 'error');
+      return;
+    }
+    btn.disabled = true;
+    postJSON('api/profile.php', { name: name }).then(function () {
+      showMsg('Thanks, ' + name + ' — redirecting…', 'ok');
+      location.replace(next);
+    }).catch(function (err) {
+      btn.disabled = false;
+      showMsg((err && err.message && err.message !== 'API_NON_JSON') ? err.message : 'Could not save your name. Please try again.', 'error');
+    });
+  });
+  document.getElementById('nameSkip').addEventListener('click', function () {
+    location.replace(next);
   });
 
   // Mobile Navigation Drawer Script

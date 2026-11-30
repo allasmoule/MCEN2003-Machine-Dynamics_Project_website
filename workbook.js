@@ -1037,7 +1037,7 @@ function buildRail(){
     b.setAttribute("aria-current", i===active?"true":"false");
     const st=qState(q);
     b.innerHTML='<span class="rail-num">'+esc(q.code||'')+'</span><span class="rail-topic">'+esc(q.topic||'')+'</span><span class="dot '+(st==="idle"?"":st)+'"></span>';
-    b.addEventListener("click",()=>{ commitPad(); active=i; render(); window.scrollTo({top:0,behavior:"smooth"}); });
+    b.addEventListener("click",()=>{ commitPad(); closeAllPanels(); active=i; render(); window.scrollTo({top:0,behavior:"auto"}); });
     li.appendChild(b); railList.appendChild(li);
   });
   const done=QUESTIONS.filter(q=>qState(q)==="correct").length;
@@ -1266,6 +1266,7 @@ function render(){
 function checkAnswers(){
   const C=qctx(), base=C.base, s=C.s, q=C.q, st=C.st;
   const traps=TRAPS[base.id]||null;
+  const attempts=[];
   q.parts.forEach((p,i)=>{
     const raw=st.ans[i];
     delete st["why"+i];
@@ -1305,8 +1306,39 @@ function checkAnswers(){
     }
     if(firstGo) st.first[i] = st.status[i]==="correct" ? "y" : "n";
     if(st.status[i]==="correct"){ delete st["rev"+i]; delete st["why"+i]; }
+    // Queue this part for the teacher's activity log if the answer is new or changed.
+    if(!Array.isArray(st.sent)) st.sent=[];
+    if(st.sent[i]!==String(raw)){
+      st.sent[i]=String(raw);
+      attempts.push({
+        part:i, label:p.label,
+        answer: p.choices ? (p.choices[Number(raw)]!==undefined ? p.choices[Number(raw)] : String(raw)) : String(raw),
+        result: st.status[i], first: firstGo
+      });
+    }
   });
   save(); render();
+  sendActivity(base, attempts);
+}
+
+/* Record checked answers on the server so the teacher can see them in the
+   admin panel. Best effort: the workbook keeps working offline without it. */
+let ACTIVITY_TUTORIAL = "";
+try { ACTIVITY_TUTORIAL = new URLSearchParams(location.search).get("tutorial") || ""; } catch(e) {}
+function sendActivity(q, attempts){
+  if(!attempts.length || !q || !q.id) return;
+  try{
+    fetch("api/activity.php", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({
+        tutorial_id: ACTIVITY_TUTORIAL || "1",
+        question: {id:q.id, code:q.code, title:q.title},
+        attempts: attempts
+      }),
+      keepalive:true
+    }).catch(function(){});
+  }catch(e){}
 }
 
 /* ============================================================
@@ -2409,6 +2441,72 @@ document.getElementById("resetAll").addEventListener("click",e=>{
   });
 })();
 
+/* Moving to another question starts it clean: every toolbar panel
+   (formula sheet, videos, PDFs, slides, notes, calculator, device check,
+   my progress, export) closes, and an armed "Clear my work" disarms. */
+function closeAllPanels(){
+  const pairs=[
+    ["fsPanel","fsToggle"], ["videosPanel","videosToggle"], ["pdfsPanel","pdfsToggle"],
+    ["slidesPanel","slidesToggle"], ["notesPanel","notesToggle"], ["diagPanel","diagBtn"],
+    ["sumPanel","sumBtn"], ["exPanel","exportBtn"]
+  ];
+  pairs.forEach(([pid,bid])=>{
+    const p=document.getElementById(pid), b=document.getElementById(bid);
+    if(p) p.hidden=true;
+    if(b){ b.classList.remove("active"); if(b.hasAttribute("aria-pressed")) b.setAttribute("aria-pressed","false"); }
+  });
+  try{ if(!calcPanel.hidden) openCalc(false); }catch(e){}
+  const reset=document.getElementById("resetAll");
+  if(reset && reset.dataset.armed==="1"){ reset.dataset.armed="0"; reset.textContent="Clear my work"; }
+}
+
+/* Content panels work like separate pages: only one is open at a time, and
+   while one is open the question card and working pad are hidden. Closing
+   the panel (its button again) or picking a question brings the question back.
+   A MutationObserver catches every way a panel opens (toolbar buttons,
+   sidebar links, slide viewer) without touching each handler. */
+(function(){
+  const PAGE_PANELS={
+    fsPanel:"fsToggle", videosPanel:"videosToggle", pdfsPanel:"pdfsToggle",
+    slidesPanel:"slidesToggle", notesPanel:"notesToggle", diagPanel:"diagBtn", sumPanel:"sumBtn"
+  };
+  const qCard=document.getElementById("qCard"), workPad=document.getElementById("workPad");
+  let syncing=false;
+  function setBtn(bid,on){
+    const b=document.getElementById(bid);
+    if(!b) return;
+    b.classList.toggle("active",on);
+    if(b.hasAttribute("aria-pressed")) b.setAttribute("aria-pressed",on?"true":"false");
+  }
+  function sync(opened){
+    if(syncing) return;
+    syncing=true;
+    if(opened){
+      Object.keys(PAGE_PANELS).forEach(pid=>{
+        if(pid===opened) return;
+        const p=document.getElementById(pid);
+        if(p && !p.hidden){ p.hidden=true; setBtn(PAGE_PANELS[pid],false); }
+      });
+    }
+    const anyOpen=Object.keys(PAGE_PANELS).some(pid=>{ const p=document.getElementById(pid); return p && !p.hidden; });
+    const wasHidden=qCard && qCard.hidden;
+    if(qCard) qCard.hidden=anyOpen;
+    if(workPad) workPad.hidden=anyOpen;
+    if(anyOpen) window.scrollTo({top:0,behavior:"auto"});
+    else if(wasHidden){ try{ loadBoard(); }catch(e){} }
+    syncing=false;
+  }
+  const obs=new MutationObserver(records=>{
+    let opened=null;
+    records.forEach(r=>{ if(!r.target.hidden) opened=r.target.id; });
+    sync(opened);
+  });
+  Object.keys(PAGE_PANELS).forEach(pid=>{
+    const p=document.getElementById(pid);
+    if(p) obs.observe(p,{attributes:true,attributeFilter:["hidden"]});
+  });
+})();
+
 function renderFormulaSheet(sheet){
   if(!sheet) return;
   const top=document.querySelector("#fsPanel .fsheet-top");
@@ -2747,6 +2845,7 @@ function renderNotes(notes){
       }
       if(data.tutorial){
         resolvedTutorialId = String(data.tutorial.id);
+        ACTIVITY_TUTORIAL = resolvedTutorialId;
         const subjEl=document.getElementById("tutSubject"), titleEl=document.getElementById("tutTitle");
         if(subjEl && data.tutorial.subject_name) subjEl.textContent=data.tutorial.subject_name;
         if(titleEl && data.tutorial.title) titleEl.textContent=data.tutorial.title;

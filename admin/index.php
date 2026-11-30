@@ -8,8 +8,10 @@ require_admin();
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
     try {
         require_once __DIR__ . '/../includes/db.php';
-        $stmt = db()->prepare('DELETE FROM users WHERE id = ?');
-        $stmt->execute([(int)$_POST['delete_id']]);
+        $pdo = db();
+        $id = (int)$_POST['delete_id'];
+        $pdo->prepare('DELETE FROM student_activity WHERE user_id = ?')->execute([$id]);
+        $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
     } catch (Throwable $e) {}
     header('Location: index.php');
     exit;
@@ -18,7 +20,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
 $users = [];
 try {
     require_once __DIR__ . '/../includes/db.php';
-    $users = db()->query('SELECT id, name, email, student_id, created_at FROM users ORDER BY created_at DESC, id DESC')->fetchAll();
+    $users = db()->query("
+        SELECT u.id, u.name, u.email, u.student_id, u.created_at,
+          (SELECT MAX(a.created_at) FROM student_activity a WHERE a.user_id = u.id) AS last_active,
+          (SELECT COUNT(*) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer') AS answers,
+          (SELECT COUNT(*) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer' AND a.result = 'correct') AS correct,
+          (SELECT COUNT(DISTINCT a.question_key) FROM student_activity a WHERE a.user_id = u.id AND a.kind = 'answer') AS questions
+        FROM users u ORDER BY COALESCE(last_active, u.created_at) DESC, u.id DESC
+    ")->fetchAll();
 } catch (Throwable $e) {
     $users = [];
 }
@@ -35,16 +44,20 @@ admin_page_start('Students', 'students');
 <?php else: ?>
 <table id="userTable">
   <thead>
-    <tr><th>Student ID</th><th>Name</th><th>Registered</th><th></th></tr>
+    <tr><th>Student ID</th><th>Name</th><th>Questions tried</th><th>Answers checked</th><th>Last active</th><th>Registered</th><th></th></tr>
   </thead>
   <tbody>
-    <?php foreach ($users as $u): ?>
+    <?php foreach ($users as $u): $link = 'student.php?id=' . (int)$u['id']; ?>
     <tr>
-      <td><strong><?= h((string)($u['student_id'] ?: $u['email'])) ?></strong></td>
-      <td><?= h((string)$u['name']) ?></td>
+      <td><a class="stu-link" href="<?= $link ?>"><strong><?= h((string)($u['student_id'] ?: $u['email'])) ?></strong></a></td>
+      <td><a class="stu-link" href="<?= $link ?>"><?= h((string)$u['name']) ?></a></td>
+      <td><?= (int)$u['questions'] ?></td>
+      <td><?= (int)$u['answers'] ? (int)$u['correct'] . ' / ' . (int)$u['answers'] . ' correct' : '<span style="color:#94A3B8">none yet</span>' ?></td>
+      <td><?= h((string)($u['last_active'] ?: '—')) ?></td>
       <td><?= h((string)$u['created_at']) ?></td>
       <td class="row-actions">
-        <form method="post" onsubmit="return confirm('Delete this student?');">
+        <a class="btn btn-outline btn-sm" href="<?= $link ?>">View activity</a>
+        <form method="post" onsubmit="return confirm('Delete this student and all of their activity?');">
           <input type="hidden" name="delete_id" value="<?= (int)$u['id'] ?>">
           <button type="submit">Delete</button>
         </form>
