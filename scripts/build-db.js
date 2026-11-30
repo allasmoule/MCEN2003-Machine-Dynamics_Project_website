@@ -15,7 +15,7 @@ if (process.argv[2] === '--seed-only') {
 // Seed in a child process so the server's DB handle is closed before we clean up.
 const { spawnSync } = require('child_process');
 const r = spawnSync(process.execPath, [__filename, '--seed-only'], {
-  env: { ...process.env, DB_PATH: tmp }, stdio: 'inherit',
+  env: { ...process.env, DB_PATH: tmp, TURSO_DATABASE_URL: '', LIBSQL_URL: '' }, stdio: 'inherit',
 });
 if (r.status !== 0) process.exit(r.status || 1);
 

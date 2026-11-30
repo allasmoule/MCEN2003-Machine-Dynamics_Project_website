@@ -34,9 +34,14 @@ offer to create it first.
 
 ## How content is stored (read before building)
 
-- **Database:** SQLite, one file `database/app.db`, shared by both backends:
-  - **Node** — `server.js` (local dev, Vercel).
-  - **PHP** — `api/`, `admin/`, `includes/` (cPanel hosting).
+- **Database:** SQLite.
+  - **Vercel (live site):** Turso (hosted SQLite / libSQL), used by `server.js` when
+    `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` are set. Setup steps: `DEPLOY.md`.
+    `/api/health` shows which database is in use.
+  - **Local / cPanel:** the file `database/app.db`, shared by **Node** (`server.js`) and
+    **PHP** (`api/`, `admin/`, `includes/`, cPanel only — Vercel cannot run PHP).
+  - Both Node drivers (`libsql`, `node:sqlite`) use the same synchronous
+    `prepare().get/all/run` and `exec()`; keep new code to that API so it works on both.
 - **Content made by a developer goes in seed files in git**, not straight into the database.
   Both backends load them on start (`seedTutorialFiles()` in `server.js`,
   `seed_tutorial_files()` in `includes/db.php`):

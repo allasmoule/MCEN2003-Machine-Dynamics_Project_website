@@ -23,6 +23,10 @@
   "homepage": "https://github.com/allasmoule/MCEN2003-Machine-Dynamics_Project_website#readme",
   "dependencies": {
     "cookie-parser": "^1.4.7",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "libsql": "^0.5.29"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

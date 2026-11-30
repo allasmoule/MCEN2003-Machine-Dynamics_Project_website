@@ -2,7 +2,6 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const path = require('path');
 const fs = require('fs');
-const { DatabaseSync } = require('node:sqlite');
 const crypto = require('crypto');
 
 const app = express();
@@ -12,24 +11,47 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-// Initialize SQLite database — database/app.db is shared with the PHP backend
-// (includes/db.php). DB_PATH overrides it (used by scripts/build-db.js).
-const dbDir = path.join(__dirname, 'database');
-try { if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true }); } catch (e) {}
-const legacyDbPath = path.join(__dirname, 'app.db');
-let dbPath = process.env.DB_PATH || path.join(dbDir, 'app.db');
-if (!process.env.DB_PATH && !fs.existsSync(dbPath) && fs.existsSync(legacyDbPath)) {
-  // One-time move from the old location in the web root.
-  try { fs.renameSync(legacyDbPath, dbPath); } catch (e) { dbPath = legacyDbPath; }
-}
-if (process.env.VERCEL) {
-  const tmpPath = path.join('/tmp', 'app.db');
-  if (!fs.existsSync(tmpPath) && fs.existsSync(dbPath)) {
-    try { fs.copyFileSync(dbPath, tmpPath); } catch (e) {}
+// ------------------------------------------------------------
+// Database
+//  * Turso (hosted SQLite / libSQL) when TURSO_DATABASE_URL is set — used on
+//    Vercel, where files do not survive between requests. Every query goes to
+//    Turso, so all serverless instances see the same data.
+//  * Otherwise a local SQLite file: database/app.db, shared with the PHP
+//    backend (includes/db.php). DB_PATH overrides it (scripts/build-db.js).
+// Both drivers expose the same synchronous prepare().get/all/run and exec().
+// ------------------------------------------------------------
+const TURSO_URL = (process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL || '').trim();
+const TURSO_TOKEN = (process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN || '').trim();
+let db;
+let DB_MODE;
+if (TURSO_URL) {
+  const Database = require('libsql');
+  db = new Database(TURSO_URL, { authToken: TURSO_TOKEN });
+  DB_MODE = 'turso';
+  console.log('Database: Turso (' + TURSO_URL.replace(/^[a-z]+:\/\//, '').split('/')[0] + ')');
+} else {
+  const { DatabaseSync } = require('node:sqlite');
+  const dbDir = path.join(__dirname, 'database');
+  try { if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true }); } catch (e) {}
+  const legacyDbPath = path.join(__dirname, 'app.db');
+  let dbPath = process.env.DB_PATH || path.join(dbDir, 'app.db');
+  if (!process.env.DB_PATH && !fs.existsSync(dbPath) && fs.existsSync(legacyDbPath)) {
+    // One-time move from the old location in the web root.
+    try { fs.renameSync(legacyDbPath, dbPath); } catch (e) { dbPath = legacyDbPath; }
   }
-  dbPath = tmpPath;
+  if (process.env.VERCEL) {
+    // Without Turso, Vercel only has a throwaway /tmp copy: logins, names and
+    // answers are lost whenever the function restarts.
+    console.warn('WARNING: TURSO_DATABASE_URL is not set — using a temporary database that resets. Add Turso keys in Vercel.');
+    const tmpPath = path.join('/tmp', 'app.db');
+    if (!fs.existsSync(tmpPath) && fs.existsSync(dbPath)) {
+      try { fs.copyFileSync(dbPath, tmpPath); } catch (e) {}
+    }
+    dbPath = tmpPath;
+  }
+  db = new DatabaseSync(dbPath);
+  DB_MODE = process.env.VERCEL ? 'temporary' : 'file';
 }
-const db = new DatabaseSync(dbPath);
 
 // Create tables
 db.exec(`
@@ -433,6 +455,22 @@ function getSessionUser(req) {
 }
 
 // API Routes
+// Quick check that the deployed site can reach its database:
+// open /api/health in the browser. "database": "turso" means saved data persists.
+app.get(['/api/health', '/api/health.php'], (req, res) => {
+  try {
+    const n = (t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
+    res.json({
+      ok: true,
+      database: DB_MODE,
+      persistent: DB_MODE !== 'temporary',
+      subjects: n('subjects'), tutorials: n('tutorials'), questions: n('questions'), students: n('users'),
+    });
+  } catch (e) {
+    res.status(500).json({ ok: false, database: DB_MODE, error: e.message });
+  }
+});
+
 app.get('/api/me.php', (req, res) => {
   const user = getSessionUser(req);
   res.json({ user });
@@ -945,6 +983,7 @@ textarea{resize:vertical;font-family:"IBM Plex Mono",monospace;font-size:12.5px}
       </div>
     </header>
     <main class="admin-content">
+      ${DB_MODE === 'temporary' ? '<div class="err"><strong>Database is temporary.</strong> TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are not set in Vercel, so students, names and answers are lost whenever the server restarts. See DEPLOY.md.</div>' : ''}
       ${contentHtml}
     </main>
   </div>
@@ -2994,8 +3033,17 @@ app.get('/admin/admin.css', (req, res) => {
   res.sendFile(path.join(__dirname, 'admin', 'admin.css'));
 });
 
-// Serve static frontend files
-app.use(express.static(__dirname));
+// Serve static frontend files — only the public page files in the top folder
+// (pages, styles, the workbook script, images, robots/sitemap). The database,
+// server code, PHP, seed data and config are never served.
+const PUBLIC_FILE = /^\/(?:[A-Za-z0-9_.-]+\.(?:html|css|jpg|jpeg|png|svg|webp|ico|txt|xml)|workbook\.js)$/;
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (req.path === '/') return next();
+  if (!PUBLIC_FILE.test(req.path)) return res.status(404).send('Not found');
+  next();
+});
+app.use(express.static(__dirname, { dotfiles: 'ignore', index: 'index.html' }));
 
 module.exports = app;
 
